@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -23,9 +26,16 @@ jobs:
       - name: Build with PyInstaller
         run: uv run pyinstaller PDF_Pass.spec --clean --noconfirm
 
-      - name: Upload EXE
-        uses: actions/upload-artifact@v4
-        with:
-          name: PDFPass-Windows-x64
-          path: dist\PDFPass.exe
-          retention-days: 30
+      - name: Set release tag
+        shell: bash
+        run: echo "TAG=build-$(date +%Y%m%d)-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release create "$TAG" dist/PDFPass.exe \
+            --title "Build $TAG" \
+            --notes "Built from \`$(git rev-parse --short HEAD)\` on \`main\`." \
+            --latest
