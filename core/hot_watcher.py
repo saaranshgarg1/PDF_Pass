@@ -37,7 +37,8 @@ class HotWatcher(QObject):
         self._watched_dir: str = ""
         self._recursive: bool = False
         self._watched_subdirs: list[str] = []
-        self._seen: set[str] = set()          # normalized paths
+        self._seen: set[str] = set()          # normalized paths already queued/processed
+        self._artifacts: set[str] = set()     # normalized paths of outputs/backups to ignore
         self._stabilizing: dict[str, tuple[int, int]] = {}  # raw_path -> (last_size, stable_ticks)
 
         self._stability_timer = QTimer(self)
@@ -50,15 +51,28 @@ class HotWatcher(QObject):
 
     # ── Public API ─────────────────────────────────────────────────────────
 
-    def start(self, path: str, *, recursive: bool = False) -> None:
+    def start(
+        self,
+        path: str,
+        *,
+        recursive: bool = False,
+        ignore_paths: list[str] | set[str] | None = None,
+    ) -> None:
         self.stop()
         if not path or not Path(path).is_dir():
             return
         self._watched_dir = str(Path(path).resolve())
         self._recursive = recursive
-        self._seen = {_norm(p) for p in self._snapshot(self._watched_dir)}
+        if ignore_paths:
+            for ip in ignore_paths:
+                if ip:
+                    norm = _norm(ip)
+                    self._artifacts.add(norm)
+                    self._seen.add(norm)
         self._sync_watched_dirs()
         self._poll_timer.start()
+        # Pick up existing PDFs immediately without filtering by timestamp
+        self._scan_for_new()
 
     def set_directory(self, path: str, *, recursive: bool = False) -> None:
         self.start(path, recursive=recursive)
@@ -72,6 +86,7 @@ class HotWatcher(QObject):
         self._watched_subdirs.clear()
         self._watched_dir = ""
         self._seen.clear()
+        self._artifacts.clear()
         self._stabilizing.clear()
         self._stability_timer.stop()
         self._poll_timer.stop()
@@ -79,7 +94,9 @@ class HotWatcher(QObject):
     def mark_seen(self, path: str) -> None:
         """Mark a created artifact (unlocked copy or backup) so it won't re-trigger."""
         if path:
-            self._seen.add(_norm(path))
+            norm = _norm(path)
+            self._artifacts.add(norm)
+            self._seen.add(norm)
 
     def rescan_existing(self) -> int:
         """Queue all PDFs currently inside the watched directory (ignoring temp files)."""
@@ -165,6 +182,11 @@ class HotWatcher(QObject):
 
     def _scan_for_new(self) -> None:
         files = self._snapshot(self._watched_dir)
+        present = {_norm(f) for f in files}
+        # Prune deleted files so re-adding a file with the same name is detected
+        self._seen &= present
+        self._artifacts &= present
+
         for f in sorted(files):
             nf = _norm(f)
             if nf not in self._seen:

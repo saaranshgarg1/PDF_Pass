@@ -254,7 +254,10 @@ class MainWindow(QMainWindow):
         path = cfg.load_hot_dir_path()
         recursive = cfg.load_hot_dir_recursive()
         if enabled and path and Path(path).is_dir():
-            self._hot_watcher.start(path, recursive=recursive)
+            known_backups = [
+                e.backup_path for e in self._history.all_entries() if e.backup_path
+            ]
+            self._hot_watcher.start(path, recursive=recursive, ignore_paths=known_backups)
             self._sb_hot_badge.setText(f"Hot Folder: Active\n{Path(path).name}")
         else:
             self._hot_watcher.stop()

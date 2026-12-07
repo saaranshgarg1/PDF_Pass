@@ -148,10 +148,8 @@ def render_filename_template(
     now: datetime | None = None,
 ) -> str:
     """
-    Render a filename template like '{name}_back.pdf' or '{name}_back'.
-
-    Always guarantees a single '.pdf' (or original extension) without
-    double-appending '.pdf.pdf'.
+    Render a filename template literally (e.g. '{name}.pdf', '{name}_back.pdf',
+    or '{name}.bak') without forcing or altering the file extension.
     """
     src = Path(source_path)
     ext = src.suffix if src.suffix else ".pdf"
@@ -164,18 +162,8 @@ def render_filename_template(
         # Malformed unclosed brace like "{name"
         rendered = raw.replace("{name}", src.stem).replace("{ext}", ext)
 
-    # Strip any accidental directory separators inside a filename template
-    rendered = sanitize_filename(rendered, fallback=src.stem)
-
-    # Ensure extension is present exactly once (case-insensitive)
-    if not rendered.lower().endswith(ext.lower()):
-        rendered = f"{rendered}{ext}"
-    # Guard against accidental double extension like report.pdf.pdf
-    double_ext = f"{ext}{ext}".lower()
-    while rendered.lower().endswith(double_ext):
-        rendered = rendered[: -len(ext)]
-
-    return rendered
+    # Strip any accidental directory separators / illegal chars inside a filename
+    return sanitize_filename(rendered, fallback=src.name or f"{src.stem}{ext}")
 
 
 def resolve_output_dir(

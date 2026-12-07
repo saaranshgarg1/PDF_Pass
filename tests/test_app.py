@@ -114,10 +114,53 @@ def test_output_locations_and_renaming() -> None:
         assert Path(res4.output_path) == ask_dir / "bank.pdf"
         assert Path(res4.output_path).exists()
 
-        # 5. Preview plan sanity
+        # 5. Literal extension handling: {name}.bak must NOT become report.bak.pdf
+        src4 = _make_sample_pdf(root / "report.pdf", user_pwd="pw")
+        s_bak = {
+            "mode": "same_dir",
+            "output_template": "{name}.pdf",
+            "backup_template": "{name}.bak",
+            "original_action": "rename",
+            "conflict_policy": "auto_number",
+            "verify_output": True,
+        }
+        res5 = save_unlocked_detail(str(src4), "pw", s_bak)
+        assert Path(res5.backup_path) == root / "report.bak"
+        assert (root / "report.bak").exists()
+        assert not (root / "report.bak.pdf").exists()
+        assert Path(res5.output_path) == root / "report.pdf"
+
+        # 6. Preview plan sanity
         plan = preview_plan(str(src3), s_default)
         assert plan.output_name == "bank.pdf"
         assert plan.backup_name == "bank_back.pdf"
+        plan_bak = preview_plan(str(src3), s_bak)
+        assert plan_bak.backup_name == "bank.bak"
+
+
+def test_hot_watcher_no_timestamp_filter() -> None:
+    from PySide6.QtCore import QEventLoop, QTimer
+    from core.hot_watcher import HotWatcher
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_pdf = _make_sample_pdf(root / "old_2015.pdf", user_pwd="pw")
+        # Set file timestamp to 2015-01-01 to prove timestamps are never checked
+        os.utime(old_pdf, (1420070400, 1420070400))
+
+        detected: list[str] = []
+        watcher = HotWatcher()
+        watcher.new_pdf_detected.connect(detected.append)
+        watcher.start(str(root))
+
+        loop = QEventLoop()
+        QTimer.singleShot(1600, loop.quit)
+        loop.exec()
+        watcher.stop()
+
+        assert len(detected) == 1
+        assert Path(detected[0]).name == "old_2015.pdf"
 
 
 def test_inspector_encrypt_and_owner_restrictions() -> None:
@@ -188,6 +231,7 @@ def test_ui_smoke() -> None:
 
 if __name__ == "__main__":
     test_output_locations_and_renaming()
+    test_hot_watcher_no_timestamp_filter()
     test_inspector_encrypt_and_owner_restrictions()
     test_password_generators_and_history()
     test_ui_smoke()
