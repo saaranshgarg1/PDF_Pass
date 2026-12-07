@@ -3,20 +3,20 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QWizardPage, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog,
-    QMessageBox, QAbstractItemView, QFrame
+    QMessageBox, QAbstractItemView, QFrame, QGroupBox
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 
-from core.pdf_engine import remove_password
-from core.config import load_last_output_dir, save_last_output_dir
+from core.pdf_engine import save_unlocked, resolve_output_path
+import core.config as cfg
 from core.worker import BruteforceWorker
 
 _STATUS_META = {
-    BruteforceWorker.STATUS_CRACKED:       ("Cracked  ✓",      "#1a7f37"),
-    BruteforceWorker.STATUS_FAILED:        ("Not Found  ✗",    "#c42b1c"),
-    BruteforceWorker.STATUS_NOT_ENCRYPTED: ("Not Encrypted",   "#555555"),
-    BruteforceWorker.STATUS_ERROR:         ("Read Error  ⚠",   "#c42b1c"),
+    BruteforceWorker.STATUS_CRACKED:       ("✅  Cracked",         "#68d391"),
+    BruteforceWorker.STATUS_FAILED:        ("🔴  Not Found",       "#fc8181"),
+    BruteforceWorker.STATUS_NOT_ENCRYPTED: ("ℹ️  Not Encrypted",   "#a0aec0"),
+    BruteforceWorker.STATUS_ERROR:         ("❌  Read Error",       "#fc8181"),
 }
 
 _ROW_DATA = Qt.ItemDataRole.UserRole
@@ -28,34 +28,30 @@ class ResultsPage(QWizardPage):
         self.setTitle("Results")
         self.setSubTitle(
             "Processing complete. "
-            "Unlocked PDFs are saved to the output folder below."
+            "Review results and save unlocked PDFs using your configured output settings."
         )
         self._table: QTableWidget | None = None
         self._summary: QLabel | None = None
         self._btn_all: QPushButton | None = None
-        self._out_dir_label: QLabel | None = None
-        self._out_dir: str = load_last_output_dir()
+        self._out_info_label: QLabel | None = None
         self._layout_built = False
 
     def initializePage(self):
         if not self._layout_built:
             self._build_layout()
             self._layout_built = True
-        # Refresh output dir (may have been loaded before QSettings is ready)
-        if not self._out_dir:
-            self._out_dir = load_last_output_dir()
-        self._refresh_out_dir_label()
+        self._refresh_output_info()
         self._populate()
 
     def _build_layout(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(8)
+        layout.setSpacing(10)
         layout.setContentsMargins(16, 8, 16, 8)
 
-        # Summary row
+        # ── Summary row ───────────────────────────────────────────────────
         self._summary = QLabel()
         self._summary.setStyleSheet(
-            "font-size: 10pt; font-weight: bold; color: #1a1a2e;"
+            "font-size: 11pt; font-weight: 700; color: #4f8ef7;"
         )
         layout.addWidget(self._summary)
 
@@ -63,42 +59,27 @@ class ResultsPage(QWizardPage):
         line.setFrameShape(QFrame.Shape.HLine)
         layout.addWidget(line)
 
-        # Output dir row
-        out_row = QHBoxLayout()
-        out_row.setSpacing(8)
+        # ── Output info panel ─────────────────────────────────────────────
+        info_grp = QGroupBox("OUTPUT CONFIGURATION")
+        info_layout = QVBoxLayout(info_grp)
+        info_layout.setSpacing(4)
 
-        out_lbl = QLabel("Output folder:")
-        out_lbl.setStyleSheet("font-weight: bold; color: #1a1a1a;")
-        out_lbl.setFixedWidth(100)
-        out_row.addWidget(out_lbl)
+        self._out_info_label = QLabel()
+        self._out_info_label.setWordWrap(True)
+        self._out_info_label.setStyleSheet("color: #a0aec0; font-size: 9pt;")
+        info_layout.addWidget(self._out_info_label)
 
-        self._out_dir_label = QLabel()
-        self._out_dir_label.setStyleSheet(
-            "color: #1a1a1a; background-color: #ffffff;"
-            "border: 1px solid #bbbbbb; border-radius: 3px; padding: 3px 6px;"
-        )
-        self._out_dir_label.setWordWrap(False)
-        out_row.addWidget(self._out_dir_label, 1)
+        tip = QLabel("Change output naming and location in ⚙ Settings (from the welcome page)")
+        tip.setStyleSheet("color: #4f8ef7; font-size: 8.5pt; font-style: italic;")
+        info_layout.addWidget(tip)
 
-        btn_change = QPushButton("Change…")
-        btn_change.setObjectName("changeBtn")
-        btn_change.setFixedHeight(28)
-        btn_change.setFixedWidth(80)
-        btn_change.clicked.connect(self._change_out_dir)
-        out_row.addWidget(btn_change)
-        layout.addLayout(out_row)
-
-        hint = QLabel(
-            "Files saved as  <filename>_unlocked.pdf  in the output folder above."
-        )
-        hint.setStyleSheet("color: #666666; font-size: 8pt;")
-        layout.addWidget(hint)
+        layout.addWidget(info_grp)
 
         line2 = QFrame()
         line2.setFrameShape(QFrame.Shape.HLine)
         layout.addWidget(line2)
 
-        # Results table
+        # ── Results table ─────────────────────────────────────────────────
         self._table = QTableWidget()
         self._table.setColumnCount(4)
         self._table.setHorizontalHeaderLabels(
@@ -109,63 +90,49 @@ class ResultsPage(QWizardPage):
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self._table.setColumnWidth(3, 155)
+        self._table.setColumnWidth(3, 170)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setAlternatingRowColors(True)
         self._table.verticalHeader().setVisible(False)
         layout.addWidget(self._table)
 
-        # Bottom row
+        # ── Bottom row ────────────────────────────────────────────────────
         bottom = QHBoxLayout()
         bottom.addStretch()
         self._btn_all = QPushButton("Save All Cracked PDFs")
-        self._btn_all.setFixedHeight(34)
+        self._btn_all.setFixedHeight(36)
         self._btn_all.hide()
         self._btn_all.clicked.connect(self._save_all)
         bottom.addWidget(self._btn_all)
         layout.addLayout(bottom)
 
-    def _refresh_out_dir_label(self):
-        if self._out_dir_label is None:
+    # ── Output info ───────────────────────────────────────────────────────
+
+    def _refresh_output_info(self):
+        if self._out_info_label is None:
             return
-        if self._out_dir:
-            self._out_dir_label.setText(self._out_dir)
-            self._out_dir_label.setStyleSheet(
-                "color: #1a1a1a; background-color: #ffffff;"
-                "border: 1px solid #bbbbbb; border-radius: 3px; padding: 3px 6px;"
-            )
+        s = cfg.load_output_settings()
+
+        if s["mode"] == "absolute":
+            loc = s["abs_dir"] or "(not set)"
+        elif s["mode"] == "relative":
+            loc = f"<original dir>/{s['rel_dir']}"
         else:
-            self._out_dir_label.setText("(not set — will prompt on first save)")
-            self._out_dir_label.setStyleSheet(
-                "color: #888888; background-color: #ffffff;"
-                "border: 1px solid #bbbbbb; border-radius: 3px; padding: 3px 6px;"
-            )
+            loc = "Same directory as original"
+        out_name = f"{s['out_prefix']}<name>{s['out_suffix']}.pdf"
+        if s["rename_original"]:
+            orig_name = f"{s['orig_prefix']}<name>{s['orig_suffix']}.pdf  (original renamed)"
+        else:
+            orig_name = "(original untouched)"
 
-    def _change_out_dir(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Select Output Folder",
-            self._out_dir or str(Path.home())
+        self._out_info_label.setText(
+            f"📁  Location: {loc}\n"
+            f"📄  Unlocked copy: {out_name}\n"
+            f"🔒  Original: {orig_name}"
         )
-        if folder:
-            self._out_dir = folder
-            save_last_output_dir(folder)
-            self._refresh_out_dir_label()
 
-    def _resolve_out_dir(self, source_path: str) -> str | None:
-        """Return current output dir, prompting if not set."""
-        if self._out_dir and Path(self._out_dir).exists():
-            return self._out_dir
-        # No dir set yet — ask once
-        folder = QFileDialog.getExistingDirectory(
-            self, "Select Output Folder",
-            str(Path(source_path).parent)
-        )
-        if folder:
-            self._out_dir = folder
-            save_last_output_dir(folder)
-            self._refresh_out_dir_label()
-        return folder or None
+    # ── Populate table ────────────────────────────────────────────────────
 
     def _populate(self):
         results = self.wizard().results
@@ -184,8 +151,8 @@ class ResultsPage(QWizardPage):
         )
 
         self._summary.setText(
-            f"Total: {total}    Cracked: {cracked}    "
-            f"Not Found: {failed}    Not Encrypted: {not_enc}"
+            f"Total: {total}    ✅ Cracked: {cracked}    "
+            f"🔴 Not Found: {failed}    ℹ️ Not Encrypted: {not_enc}"
         )
 
         self._table.clearContents()
@@ -193,7 +160,7 @@ class ResultsPage(QWizardPage):
 
         bold = QFont()
         bold.setBold(True)
-        mono = QFont("Consolas", 9)
+        mono = QFont("JetBrains Mono, Consolas", 9)
 
         for row, (path, data) in enumerate(results.items()):
             name = Path(path).name
@@ -205,7 +172,7 @@ class ResultsPage(QWizardPage):
             name_item.setData(_ROW_DATA, {"path": path, "password": password})
             self._table.setItem(row, 0, name_item)
 
-            label, color = _STATUS_META.get(status, ("Unknown", "#555555"))
+            label, color = _STATUS_META.get(status, ("Unknown", "#a0aec0"))
             st_item = QTableWidgetItem(label)
             st_item.setForeground(QColor(color))
             st_item.setFont(bold)
@@ -219,9 +186,9 @@ class ResultsPage(QWizardPage):
             self._table.setItem(row, 2, pwd_item)
 
             if status == BruteforceWorker.STATUS_CRACKED:
-                btn = QPushButton("Remove Password")
-                btn.setObjectName("removeBtn")
-                btn.setFixedHeight(26)
+                btn = QPushButton("🔓  Remove Password")
+                btn.setObjectName("dangerBtn")
+                btn.setFixedHeight(28)
                 btn.clicked.connect(
                     lambda _checked, p=path, pw=password, r=row:
                     self._save_one(p, pw, r)
@@ -235,39 +202,32 @@ class ResultsPage(QWizardPage):
         self._table.resizeRowsToContents()
 
         if cracked > 0:
-            self._btn_all.setText(f"Save All {cracked} Cracked PDFs")
+            self._btn_all.setText(f"💾  Save All {cracked} Cracked PDFs")
             self._btn_all.show()
         else:
             self._btn_all.hide()
 
-    def _save_one(self, path: str, password: str, row: int):
-        out_dir = self._resolve_out_dir(path)
-        if not out_dir:
-            return
+    # ── Output path resolution ────────────────────────────────────────────
 
-        p = Path(path)
-        out = str(Path(out_dir) / f"{p.stem}_unlocked{p.suffix}")
+    def _settings(self) -> dict:
+        return cfg.load_output_settings()
+
+    # ── Save actions ──────────────────────────────────────────────────────
+
+    def _save_one(self, path: str, password: str, row: int):
+        s = self._settings()
+        out_path = resolve_output_path(path, s)
 
         try:
-            remove_password(path, password, out)
-            self._mark_saved(row)
+            save_unlocked(path, password, s)
+            self._mark_saved(row, out_path)
         except Exception as exc:
             QMessageBox.critical(self, "Error", f"Failed to remove password:\n{exc}")
 
     def _save_all(self):
-        # Resolve once for all
-        if not self._out_dir or not Path(self._out_dir).exists():
-            folder = QFileDialog.getExistingDirectory(
-                self, "Select Output Folder", str(Path.home())
-            )
-            if not folder:
-                return
-            self._out_dir = folder
-            save_last_output_dir(folder)
-            self._refresh_out_dir_label()
-
         errors = []
         saved = 0
+        s = self._settings()
 
         for row in range(self._table.rowCount()):
             btn = self._table.cellWidget(row, 3)
@@ -276,29 +236,29 @@ class ResultsPage(QWizardPage):
             data = self._table.item(row, 0).data(_ROW_DATA)
             path = data["path"]
             password = data["password"]
-            p = Path(path)
-            out = str(Path(self._out_dir) / f"{p.stem}_unlocked{p.suffix}")
+
             try:
-                remove_password(path, password, out)
-                self._mark_saved(row)
+                out_path = save_unlocked(path, password, s)
+                self._mark_saved(row, out_path)
                 saved += 1
             except Exception as exc:
-                errors.append(f"{p.name}: {exc}")
+                errors.append(f"{Path(path).name}: {exc}")
 
-        msg = f"Saved {saved} unlocked PDF(s) to:\n{self._out_dir}"
+        msg = f"Saved {saved} unlocked PDF(s)."
         if errors:
             msg += f"\n\nErrors ({len(errors)}):\n" + "\n".join(errors[:5])
             if len(errors) > 5:
                 msg += f"\n… and {len(errors) - 5} more"
         QMessageBox.information(self, "Complete", msg)
 
-    def _mark_saved(self, row: int):
+    def _mark_saved(self, row: int, out_path: str):
         btn = self._table.cellWidget(row, 3)
         if btn:
-            btn.setText("Saved  ✓")
+            btn.setText("✅  Saved")
             btn.setEnabled(False)
             btn.setObjectName("successBtn")
             btn.setStyleSheet(
-                "background-color: #1a7f37; color: #ffffff;"
-                "border-radius: 3px; padding: 3px 10px;"
+                "background-color: #276749; color: #9ae6b4;"
+                "border-radius: 5px; padding: 3px 10px; font-weight: 700;"
             )
+            btn.setToolTip(f"Saved to: {out_path}")

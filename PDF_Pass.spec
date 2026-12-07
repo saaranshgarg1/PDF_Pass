@@ -1,12 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+import sys
+
 block_cipher = None
+
+datas = [
+    ('assets', 'assets'),
+]
+
+is_win = sys.platform == 'win32'
+icon_path = 'assets/icon.ico' if (is_win and os.path.exists('assets/icon.ico')) else None
+version_file = 'file_version_info.txt' if (is_win and os.path.exists('file_version_info.txt')) else None
 
 a = Analysis(
     ['main.py'],
     pathex=['.'],
     binaries=[],
-    datas=[],
+    datas=datas,
     hiddenimports=[
         'pikepdf._core',
         'pikepdf._qpdf',
@@ -49,5 +60,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=icon_path,
+    version=version_file,
 )
